@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>lyric-vj</title>
+    <!-- Loaded here (not just referenced in TEXT_MASK_FONTS' CSS stacks) so the browser
+         fetches and rasterizes them ahead of the first text-mask draw -- a font-family
+         that hasn't loaded yet silently falls back to the next name in the stack, which
+         reads as "the font picker did nothing" rather than an error. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Bodoni+Moda:wght@700&family=Playfair+Display:wght@900&family=Sancreek&family=Bungee&family=Cormorant+Garamond:wght@700&family=Oswald:wght@700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="gl"></canvas>
+
+      <div id="lyric-overlay" class="style-clean"></div>
+
+      <div id="dropzone">
+        <p>drag an mp3 in to start<br /><span>then drag a .txt of lyrics in — <kbd>Enter</kbd> advances lines live as you perform</span></p>
+        <p class="hint">press <kbd>H</kbd> anytime for the keymap</p>
+      </div>
+
+      <div id="frame-guide" hidden></div>
+
+      <div id="gpu-warning" hidden>
+        ⚠ GPU context lost -- likely a scene too expensive for the current render
+        resolution. Press <kbd>-</kbd> a few times to lower it, or switch away from
+        whatever scene just triggered this.
+      </div>
+
+      <div id="jukebox">
+        <button id="jukebox-song" type="button" class="jukebox-chip">
+          <span class="jukebox-label">song</span>
+          <span id="jukebox-song-name" class="jukebox-value">none — click or drop an mp3</span>
+        </button>
+        <button id="jukebox-lyrics" type="button" class="jukebox-chip">
+          <span class="jukebox-label">lyrics</span>
+          <span id="jukebox-lyrics-status" class="jukebox-value">none — click to add</span>
+        </button>
+        <button id="jukebox-shader" type="button" class="jukebox-chip">
+          <span class="jukebox-label">background</span>
+          <span id="jukebox-shader-status" class="jukebox-value">click to pick a scene</span>
+        </button>
+        <button id="jukebox-typography" type="button" class="jukebox-chip">
+          <span class="jukebox-label">typography</span>
+          <span id="jukebox-typography-status" class="jukebox-value">clean</span>
+        </button>
+        <button id="jukebox-export" type="button" class="jukebox-chip">
+          <span class="jukebox-label">export</span>
+          <span id="jukebox-export-status" class="jukebox-value">click to export</span>
+        </button>
+      </div>
+
+      <div id="jukebox-lyrics-panel" hidden>
+        <textarea id="jukebox-lyrics-input" placeholder="paste lyrics, one line per line..."></textarea>
+        <div class="jukebox-lyrics-actions">
+          <button id="jukebox-live-btn" type="button">use live (enter/backspace advance)</button>
+          <button id="jukebox-sync-btn" type="button">auto-sync to song</button>
+          <button id="jukebox-upload-btn" type="button" class="secondary">upload .lrc</button>
+          <button id="jukebox-download-btn" type="button" class="secondary" disabled>download .lrc</button>
+          <button id="jukebox-lyrics-close" type="button" class="secondary">close</button>
+        </div>
+        <p id="jukebox-status" class="hint"></p>
+      </div>
+
+      <div id="shader-prompt-panel" hidden>
+        <p class="hint" style="margin: 0">
+          color — click a swatch (same as [ / ]). Extracting from an image goes further
+          than shifting a scene's own hue: every rendered pixel gets constrained to
+          just that image's actual colors, whichever scene is playing:
+        </p>
+        <div id="hue-palette" class="picker-grid"></div>
+        <div class="jukebox-lyrics-actions">
+          <label class="hint" style="display: flex; align-items: center; gap: 0.4em">
+            colors to extract:
+            <input id="hue-image-count" type="number" min="2" max="10" value="6" style="width: 3.5em" />
+          </label>
+          <button id="hue-image-btn" type="button" class="secondary">extract from an image</button>
+          <button id="hue-image-reset-btn" type="button" class="secondary" hidden>
+            stop constraining to image colors
+          </button>
+        </div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">background scene — click to switch:</p>
+        <div id="background-scene-picker" class="picker-grid"></div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">or describe a new one:</p>
+        <textarea
+          id="shader-prompt-input"
+          placeholder="describe the visual: e.g. liquid chrome mercury blobs pulsing to the bass, deep purple and gold, slow drift"
+        ></textarea>
+        <label class="shader-modify-toggle">
+          <input id="shader-modify-check" type="checkbox" />
+          modify the current scene instead of starting fresh
+        </label>
+        <div class="jukebox-lyrics-actions">
+          <button id="shader-generate-btn" type="button">generate &amp; add as scene</button>
+          <button id="shader-prompt-close" type="button" class="secondary">close</button>
+        </div>
+        <p id="shader-prompt-status" class="hint"></p>
+
+        <hr class="shader-divider" />
+
+        <div class="shader-search-row">
+          <input id="shader-search-input" type="text" placeholder="or search Shadertoy for one..." />
+          <button id="shader-search-btn" type="button">search</button>
+        </div>
+        <div id="shader-search-results"></div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">
+          or paste a shader's code directly (open its Shadertoy page, select-all + copy
+          in the code editor pane) — no API key needed:
+        </p>
+        <textarea id="shader-paste-input" placeholder="paste the mainImage(...) code here..."></textarea>
+        <div class="jukebox-lyrics-actions">
+          <button id="shader-paste-btn" type="button">import pasted code</button>
+        </div>
+      </div>
+
+      <div id="typography-panel" hidden>
+        <p class="hint" style="margin: 0">lyric typography — click to switch:</p>
+        <div id="typography-picker" class="picker-grid"></div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">
+          font (the letterforms themselves) -- applies to every style above except
+          "glitch", which keeps its own monospace RGB-split look on purpose:
+        </p>
+        <div id="typography-font-picker" class="picker-grid"></div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">
+          text color -- clean/kinetic/chaos's glow and cinema's text color all share the
+          same global hue by default (same knob as the background), which is why they
+          read as one color until you set one here:
+        </p>
+        <textarea
+          id="typography-color-input"
+          placeholder="describe the text color/glow: e.g. cold blue-white with a faint cyan glow"
+        ></textarea>
+        <div class="jukebox-lyrics-actions">
+          <button id="typography-color-generate-btn" type="button">set text color</button>
+          <button id="typography-color-reset-btn" type="button" class="secondary">reset to hue</button>
+        </div>
+        <p id="typography-color-status" class="hint"></p>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">
+          "shader" style only: a shader paints color *inside* the letterforms, it can't
+          change their shape -- that's what the font picker above is for. Pick any
+          built-in look (independent of what the actual background is playing), one of
+          your own generated ones, or "background (default)" to just show whatever the
+          background scene is currently doing:
+        </p>
+        <div id="typography-shader-picker" class="picker-grid"></div>
+        <textarea
+          id="typography-shader-input"
+          placeholder="describe the text's look: e.g. dripping liquid chrome, or a pulsing neon outline"
+        ></textarea>
+        <div class="jukebox-lyrics-actions">
+          <button id="typography-shader-generate-btn" type="button">generate for text</button>
+        </div>
+        <p id="typography-shader-status" class="hint"></p>
+
+        <hr class="shader-divider" />
+
+        <div class="jukebox-lyrics-actions">
+          <button id="typography-close" type="button" class="secondary">close</button>
+        </div>
+      </div>
+
+      <div id="export-panel" hidden>
+        <p class="hint" style="margin: 0">
+          downloads the automation timeline as a .json -- scoped to shader (background
+          scene) and typography (lyric style, font, text-fill scene) changes only,
+          timestamped against the song (live or not, it's always being tracked). Hue/
+          intensity/speed are left out on purpose -- those are live knob-turns, not
+          decisions about which content was showing. No screen capture, no waiting for
+          the song to play out, no re-encoding: this is the actual record of what
+          content played, for a proper render pass later.
+        </p>
+        <div class="jukebox-lyrics-actions">
+          <button id="export-decisions-btn" type="button">download decisions (.json)</button>
+        </div>
+
+        <hr class="shader-divider" />
+
+        <p class="hint" style="margin: 0">
+          or, record the actual screen instead -- plays the whole song once,
+          unattended, replaying the same timeline, capturing the tab and encoding an
+          .mp4. Needs a "share this tab" click to start; less reliable than the JSON
+          above, kept here as a fallback:
+        </p>
+        <div class="jukebox-lyrics-actions">
+          <button id="export-start-btn" type="button" class="secondary">start screen recording</button>
+          <button id="export-stop-btn" type="button" class="secondary" hidden>stop</button>
+        </div>
+        <p id="export-status" class="hint"></p>
+
+        <div class="jukebox-lyrics-actions">
+          <button id="export-close" type="button" class="secondary">close</button>
+        </div>
+      </div>
+
+      <div id="hud">
+        <div id="hud-status">
+          <span id="hud-scene"></span>
+          <span id="hud-style"></span>
+          <span id="hud-time"></span>
+          <span id="hud-bpm"></span>
+          <span id="hud-scale"></span>
+          <span id="hud-offset"></span>
+        </div>
+        <div id="hud-keymap" hidden></div>
+      </div>
+
+      <div id="timeline" hidden>
+        <div id="timeline-track">
+          <div id="timeline-ticks"></div>
+          <div id="timeline-playhead"></div>
+        </div>
+        <button id="timeline-download-btn" type="button" hidden>download .lrc</button>
+      </div>
+
+      <button id="vj-panel-toggle" type="button">vj panel (p)</button>
+      <div id="vj-panel" hidden>
+        <div class="vj-panel-col">
+          <span class="vj-panel-label">background</span>
+          <div id="vj-panel-scene-picker" class="picker-grid"></div>
+        </div>
+        <div class="vj-panel-col">
+          <span class="vj-panel-label">lyric style</span>
+          <div id="vj-panel-style-picker" class="picker-grid"></div>
+        </div>
+        <div class="vj-panel-col">
+          <span class="vj-panel-label">color</span>
+          <div id="vj-panel-hue-picker" class="picker-grid"></div>
+        </div>
+        <div class="vj-panel-col vj-panel-sliders">
+          <span class="vj-panel-label">intensity / speed</span>
+          <div class="vj-panel-stepper">
+            <button id="vj-panel-intensity-minus" type="button" class="secondary">&minus;</button>
+            <span id="vj-panel-intensity-val" class="vj-panel-stepper-val"></span>
+            <button id="vj-panel-intensity-plus" type="button" class="secondary">+</button>
+          </div>
+          <div class="vj-panel-stepper">
+            <button id="vj-panel-speed-minus" type="button" class="secondary">&minus;</button>
+            <span id="vj-panel-speed-val" class="vj-panel-stepper-val"></span>
+            <button id="vj-panel-speed-plus" type="button" class="secondary">+</button>
+          </div>
+        </div>
+        <div class="vj-panel-col">
+          <span class="vj-panel-label">hard cuts</span>
+          <div class="vj-panel-toggles">
+            <button id="vj-panel-blackout-btn" type="button" class="picker-btn">blackout (b)</button>
+            <button id="vj-panel-strobe-btn" type="button" class="picker-btn">strobe (x)</button>
+            <button id="vj-panel-freeze-btn" type="button" class="picker-btn">freeze (f)</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="projects-panel" hidden>
+        <h2>song projects</h2>
+        <div id="projects-list"></div>
+        <p id="projects-status" class="hint"></p>
+        <p class="hint">
+          <kbd>1</kbd>-<kbd>9</kbd>/<kbd>0</kbd> load (or save, if empty) &nbsp;
+          click load / save / &times; per row &nbsp; <kbd>Esc</kbd> close
+        </p>
+      </div>
+
+      <div id="sync-panel" hidden>
+        <h2>pre-sync to .lrc</h2>
+        <div id="sync-setup">
+          <p>
+            for when you want a reusable timed file instead of advancing lines live.
+            paste plain lyrics below, one line per line, then press <kbd>Ctrl/Cmd+Enter</kbd> to begin.
+          </p>
+          <textarea id="sync-lyrics-input" placeholder="one lyric line per line..."></textarea>
+          <button id="sync-start" type="button">start tapping &rarr;</button>
+        </div>
+        <div id="sync-live" hidden>
+          <div id="sync-prev"></div>
+          <div id="sync-current"></div>
+          <div id="sync-next"></div>
+          <p id="sync-loop-status" class="hint"></p>
+          <p class="hint">
+            <kbd>Enter</kbd> stamp this line &nbsp; <kbd>Backspace</kbd> undo &nbsp;
+            <kbd>Space</kbd> pause/resume &nbsp; <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> nudge 1s
+            &nbsp; <kbd>Esc</kbd> cancel
+          </p>
+          <p class="hint">
+            practicing one tricky spot: <kbd>[</kbd> mark loop start (here) &nbsp;
+            <kbd>]</kbd> mark loop end + start looping &nbsp; <kbd>L</kbd> toggle looping
+            &nbsp; <kbd>Backspace</kbd> still undoes your last stamp while inside a loop
+          </p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

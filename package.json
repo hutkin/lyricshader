@@ -1,0 +1,26 @@
+{
+  "name": "lyric-vj",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "sync-server": "node server/sync-server.mjs",
+    "vj": "concurrently -n app,sync -c blue,magenta \"vite\" \"node server/sync-server.mjs\"",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.2.0",
+    "@types/three": "^0.185.4",
+    "concurrently": "^10.0.5",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.2"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "multer": "^2.3.0",
+    "three": "^0.185.1"
+  }
+}

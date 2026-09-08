@@ -1,0 +1,881 @@
+:root {
+  --hue: 280;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Several panels below set their own `display` (flex/grid) so their layout works
+   while visible -- but an ID selector like #foo { display: flex } outranks the
+   browser's built-in `[hidden] { display: none }` rule, so toggling the `hidden`
+   attribute silently stopped hiding them. Force it to actually win. */
+[hidden] {
+  display: none !important;
+}
+
+/* Recording (r) captures the whole tab, so any of this in-page UI chrome would
+   otherwise end up baked into the exported video. Status during a recording shows
+   in the tab title instead (see Recorder.ts) -- nothing here is safe to replace it
+   with, since anything drawn in the page gets captured too. */
+body.recording #jukebox,
+body.recording #jukebox-lyrics-panel,
+body.recording #shader-prompt-panel,
+body.recording #typography-panel,
+body.recording #export-panel,
+body.recording #vj-panel-toggle,
+body.recording #vj-panel,
+body.recording #hud,
+body.recording #frame-guide,
+body.recording #timeline,
+body.recording #gpu-warning,
+body.recording #dropzone {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+}
+
+/* cursor auto-hides during performance (see HUD.ts), stays visible over the sync panel */
+body.hide-cursor {
+  cursor: none;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+#gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ---------- dropzone ---------- */
+
+#dropzone {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  color: rgba(255, 255, 255, 0.55);
+  text-align: center;
+  font-size: 1.4rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+#dropzone span {
+  font-size: 0.95rem;
+  opacity: 0.6;
+}
+#dropzone .hint {
+  font-size: 0.85rem;
+  opacity: 0.4;
+}
+#dropzone.hidden {
+  opacity: 0;
+}
+kbd {
+  display: inline-block;
+  padding: 0.1em 0.5em;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  font-size: 0.85em;
+  font-family: ui-monospace, monospace;
+}
+
+/* ---------- lyric overlay ---------- */
+
+#lyric-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 8vh 8vw;
+  text-align: center;
+}
+
+#lyric-overlay .line {
+  /* Set by LyricOverlay.setFontFamily from the typography panel's font picker -- the
+     same picker that used to only affect the "shader" style's canvas text mask. Falls
+     back to the app's own default stack until a font's actually been picked. */
+  font-family: var(--lyric-font, "Helvetica Neue", Arial, sans-serif);
+  font-weight: 800;
+  line-height: 1.15;
+  will-change: transform, opacity, filter;
+}
+
+/* clean: centered glow, soft fade -- glow color is --lyric-glow-1/2 once a custom text
+   style is picked (TypographyPanel's prompt), otherwise the shared --hue like everything
+   else, which is why every style reads as "the same color" until you set one. */
+#lyric-overlay.style-clean .line {
+  font-size: clamp(2rem, 6vw, 5rem);
+  color: var(--lyric-color, #fff);
+  text-shadow:
+    0 0 20px var(--lyric-glow-1, hsla(var(--hue), 90%, 65%, 0.9)),
+    0 0 60px var(--lyric-glow-2, hsla(var(--hue), 90%, 55%, 0.5));
+  animation: fadeUp 0.5s ease both;
+}
+
+/* glitch: RGB split, jitter, monospace */
+#lyric-overlay.style-glitch .line {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: clamp(1.6rem, 5vw, 4rem);
+  color: #fff;
+  position: relative;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  animation: glitchJitter 0.5s steps(2, end) both;
+}
+#lyric-overlay.style-glitch .line::before,
+#lyric-overlay.style-glitch .line::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: screen;
+}
+#lyric-overlay.style-glitch .line::before {
+  color: hsl(var(--hue), 100%, 60%);
+  transform: translate(3px, 0);
+}
+#lyric-overlay.style-glitch .line::after {
+  color: hsl(calc(var(--hue) + 120), 100%, 60%);
+  transform: translate(-3px, 0);
+}
+
+/* kinetic: big bold scale-pop */
+#lyric-overlay.style-kinetic .line {
+  font-size: clamp(2.5rem, 9vw, 7rem);
+  color: var(--lyric-color, #fff);
+  text-shadow: 0 0 30px var(--lyric-glow-1, hsla(var(--hue), 95%, 60%, 0.85));
+  animation: popIn 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+/* cinema: lower-third subtitle */
+#lyric-overlay.style-cinema {
+  align-items: flex-end;
+  padding-bottom: 10vh;
+}
+#lyric-overlay.style-cinema .line {
+  font-size: clamp(1.2rem, 3vw, 2.2rem);
+  font-weight: 500;
+  color: var(--lyric-color, #fff);
+  background: rgba(0, 0, 0, 0.45);
+  padding: 0.3em 0.7em;
+  border-radius: 6px;
+  animation: fadeUp 0.4s ease both;
+}
+
+/* chaos: randomized rotation/position per line via inline vars */
+#lyric-overlay.style-chaos .line {
+  font-size: clamp(2rem, 7vw, 5.5rem);
+  color: var(--lyric-color, hsl(var(--hue), 100%, 65%));
+  text-shadow: 0 0 25px var(--lyric-glow-1, hsla(var(--hue), 100%, 60%, 0.8));
+  transform: translate(var(--cx, 0), var(--cy, 0)) rotate(var(--cr, 0deg));
+  animation: chaosPop 0.5s ease both;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes popIn {
+  from { opacity: 0; transform: scale(0.7); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes glitchJitter {
+  0% { opacity: 0; transform: translate(-6px, 0); }
+  50% { transform: translate(4px, 0); }
+  100% { opacity: 1; transform: translate(0, 0); }
+}
+@keyframes chaosPop {
+  from { opacity: 0; transform: translate(var(--cx, 0), var(--cy, 0)) rotate(var(--cr, 0deg)) scale(0.5); }
+  to { opacity: 1; transform: translate(var(--cx, 0), var(--cy, 0)) rotate(var(--cr, 0deg)) scale(1); }
+}
+
+/* ---------- HUD ---------- */
+
+#hud {
+  position: absolute;
+  left: 1em;
+  bottom: 1em;
+  color: rgba(255, 255, 255, 0.75);
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  pointer-events: none;
+  z-index: 10;
+}
+
+#hud-status span {
+  display: inline-block;
+  margin-right: 1.2em;
+  padding: 0.2em 0.5em;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 4px;
+}
+
+#hud-keymap {
+  margin-top: 0.6em;
+  padding: 0.8em 1em;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 8px;
+  line-height: 1.6;
+  white-space: pre;
+  max-width: 90vw;
+}
+
+/* ---------- sync panel ---------- */
+
+#sync-panel {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.2em;
+  z-index: 20;
+  font-family: ui-monospace, monospace;
+  text-align: center;
+  padding: 4vh 6vw;
+}
+#sync-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+#sync-lyrics-input {
+  width: min(700px, 80vw);
+  height: 40vh;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 1em;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+#sync-live {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  align-items: center;
+}
+#sync-prev, #sync-next {
+  opacity: 0.4;
+  font-size: 1rem;
+}
+#sync-current {
+  font-size: 2.2rem;
+  font-weight: 700;
+}
+.hint {
+  opacity: 0.55;
+  font-size: 0.85rem;
+}
+
+#sync-start {
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 0.6em 1.4em;
+  background: hsl(var(--hue), 70%, 55%);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#sync-start:hover {
+  filter: brightness(1.1);
+}
+
+/* ---------- jukebox bar: one song, one lyrics slot, always on screen ---------- */
+
+#jukebox {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  display: flex;
+  gap: 0.6em;
+  padding: 0.7em 0.8em;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent);
+  pointer-events: none; /* only the chips themselves are clickable */
+}
+.jukebox-chip {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15em;
+  padding: 0.4em 0.8em;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  color: #fff;
+  font-family: ui-monospace, monospace;
+  cursor: pointer;
+  max-width: 34vw;
+}
+.jukebox-chip:hover {
+  border-color: hsl(var(--hue), 70%, 55%);
+}
+.jukebox-label {
+  font-size: 0.6rem;
+  opacity: 0.5;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.jukebox-value {
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+#jukebox-lyrics-panel,
+#shader-prompt-panel,
+#typography-panel,
+#export-panel {
+  position: fixed;
+  top: 3.6em;
+  left: 0.8em;
+  z-index: 16;
+  width: min(480px, 78vw);
+  max-height: 80vh;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  padding: 1em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+  color: #fff;
+  font-family: ui-monospace, monospace;
+}
+#shader-prompt-panel {
+  left: auto;
+  right: 0.8em;
+}
+#typography-panel {
+  left: auto;
+  right: calc(0.8em + min(480px, 78vw) + 0.8em);
+}
+#export-panel {
+  left: auto;
+  right: calc(0.8em + min(480px, 78vw) * 2 + 1.6em);
+}
+#jukebox-lyrics-input,
+#shader-prompt-input,
+#shader-paste-input,
+#typography-shader-input,
+#typography-color-input {
+  height: 18vh;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 0.7em;
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+#jukebox-lyrics-input {
+  height: 30vh;
+}
+#shader-paste-input {
+  height: 14vh;
+  font-family: ui-monospace, monospace;
+  font-size: 0.72rem;
+}
+#typography-color-input {
+  height: 8vh;
+}
+
+.picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+/* Wraps a picker-btn + its optional delete "x" as one unit inside a picker-grid, so
+   deleting a generated/imported scene sits right next to picking it (ShaderPrompt's
+   background scenes, TypographyPanel's text-shader fills, VJPanel's quick picker). */
+.picker-item {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+}
+.picker-item .picker-btn {
+  border-radius: 6px 0 0 6px;
+}
+.picker-delete-btn {
+  font-family: inherit;
+  font-size: 0.7rem;
+  padding: 0.5em 0.6em;
+  border-radius: 0 6px 6px 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-left: none;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.04);
+}
+.picker-delete-btn:hover {
+  color: #fff;
+  background: rgba(200, 40, 40, 0.6);
+  border-color: rgba(255, 120, 120, 0.6);
+}
+.picker-btn {
+  font-family: inherit;
+  font-size: 0.78rem;
+  padding: 0.5em 0.9em;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+}
+.picker-btn:hover {
+  border-color: hsl(var(--hue), 70%, 55%);
+}
+.picker-btn.active {
+  background: hsl(var(--hue), 70%, 45%);
+  border-color: hsl(var(--hue), 70%, 65%);
+  font-weight: 700;
+}
+
+.hue-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.hue-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.hue-swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
+}
+.jukebox-lyrics-actions {
+  display: flex;
+  gap: 0.5em;
+  flex-wrap: wrap;
+}
+.jukebox-lyrics-actions button {
+  font-family: inherit;
+  font-size: 0.78rem;
+  padding: 0.5em 0.9em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: hsl(var(--hue), 70%, 55%);
+}
+.jukebox-lyrics-actions button.secondary {
+  background: rgba(255, 255, 255, 0.12);
+}
+.jukebox-lyrics-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.jukebox-lyrics-actions button:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
+.shader-modify-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: 0.78rem;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.shader-divider {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+  margin: 0.2em 0;
+}
+.shader-search-row {
+  display: flex;
+  gap: 0.5em;
+}
+.shader-search-row input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 0.5em 0.7em;
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+.shader-search-row button {
+  font-family: inherit;
+  font-size: 0.78rem;
+  padding: 0.5em 0.9em;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: hsl(var(--hue), 70%, 55%);
+}
+.shader-search-row button:hover {
+  filter: brightness(1.1);
+}
+#shader-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.shadertoy-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  padding: 0.45em 0.7em;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.78rem;
+}
+.shadertoy-result.unusable {
+  opacity: 0.4;
+}
+.shadertoy-result-info {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shadertoy-result-info .author {
+  opacity: 0.5;
+  font-size: 0.7rem;
+}
+.shadertoy-result button {
+  font-family: inherit;
+  font-size: 0.7rem;
+  padding: 0.3em 0.6em;
+  border-radius: 5px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: hsl(var(--hue), 70%, 55%);
+  flex-shrink: 0;
+}
+.shadertoy-result button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- frame guide (v): preview a 16:9 / 9:16 export crop ---------- */
+
+#frame-guide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 12;
+  border: 2px solid hsla(var(--hue), 90%, 65%, 0.9);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+}
+
+/* A lost WebGL context shows nothing on its own -- no error, no console the user is
+   likely watching, the canvas just freezes/goes black. This is the one place that gap
+   gets surfaced at all (see Renderer's webglcontextlost listener). */
+#gpu-warning {
+  position: fixed;
+  top: 3.6em;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: min(560px, 84vw);
+  background: rgba(120, 20, 20, 0.92);
+  border: 1px solid rgba(255, 120, 120, 0.6);
+  border-radius: 8px;
+  padding: 0.7em 1em;
+  color: #fff;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---------- timeline: click anywhere to seek, ticks mark each lyric line ---------- */
+
+#timeline {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 14;
+  padding: 1.1em 1.4em 1.4em;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+}
+#timeline-track {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.15);
+  cursor: pointer;
+}
+#timeline-track:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+#timeline-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* Wider than the visible bar it contains -- both because a 2px target is unreliable
+   to click, and because its left/right halves pick nudge-earlier vs nudge-later. */
+.timeline-tick-hit {
+  position: absolute;
+  top: -6px;
+  width: 14px;
+  height: 20px;
+  transform: translateX(-7px);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.timeline-tick-bar {
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 2px;
+  height: 12px;
+  background: hsla(var(--hue), 80%, 65%, 0.85);
+  border-radius: 1px;
+  pointer-events: none;
+}
+.timeline-tick-hit:hover .timeline-tick-bar {
+  background: #fff;
+  height: 16px;
+  top: 1px;
+}
+#timeline-download-btn {
+  flex-shrink: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.72rem;
+  padding: 0.4em 0.8em;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+#timeline-download-btn:hover {
+  border-color: hsl(var(--hue), 70%, 55%);
+}
+#timeline-playhead {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 14px;
+  border-radius: 1.5px;
+  background: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+  transform: translateX(-1.5px);
+  pointer-events: none;
+}
+
+/* ---------- vj panel (p): live-performance quick controls, bottom-docked ---------- */
+
+#vj-panel-toggle {
+  position: fixed;
+  right: 0.8em;
+  bottom: 4.4em;
+  z-index: 17;
+  font-family: ui-monospace, monospace;
+  font-size: 0.72rem;
+  padding: 0.45em 0.9em;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+#vj-panel-toggle:hover {
+  border-color: hsl(var(--hue), 70%, 55%);
+}
+#vj-panel-toggle.active {
+  background: hsl(var(--hue), 70%, 45%);
+  border-color: hsl(var(--hue), 70%, 65%);
+}
+
+#vj-panel {
+  position: fixed;
+  left: 0.8em;
+  right: 0.8em;
+  bottom: 5.2em;
+  z-index: 17;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.4em;
+  max-width: 100%;
+  overflow-x: auto;
+  background: rgba(0, 0, 0, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  padding: 0.9em 1.1em;
+  color: #fff;
+  font-family: ui-monospace, monospace;
+}
+.vj-panel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  min-width: 0;
+}
+.vj-panel-label {
+  font-size: 0.6rem;
+  opacity: 0.5;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.vj-panel-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.vj-panel-stepper-val {
+  font-size: 0.8rem;
+  min-width: 2.4em;
+  text-align: center;
+}
+.vj-panel-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+.vj-panel-toggles .picker-btn.active {
+  background: hsl(var(--hue), 70%, 45%);
+  border-color: hsl(var(--hue), 70%, 65%);
+}
+
+/* ---------- song projects (s): checkpoint slots ---------- */
+
+#projects-panel {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  z-index: 20;
+  font-family: ui-monospace, monospace;
+  text-align: center;
+  padding: 4vh 6vw;
+}
+#projects-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+#projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  width: min(560px, 88vw);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  padding: 0.6em 0.9em;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  text-align: left;
+  cursor: default;
+}
+.project-row.has-project {
+  border-color: hsla(var(--hue), 70%, 55%, 0.5);
+  background: hsla(var(--hue), 70%, 55%, 0.08);
+}
+.project-row-info {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  overflow: hidden;
+}
+.project-row-key {
+  font-weight: 700;
+  opacity: 0.5;
+  width: 1.2em;
+  text-align: center;
+  flex-shrink: 0;
+}
+.project-row-name {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-row-time {
+  font-size: 0.7rem;
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+.project-row-actions {
+  display: flex;
+  gap: 0.4em;
+  flex-shrink: 0;
+}
+.project-row-actions button {
+  font-family: inherit;
+  font-size: 0.72rem;
+  padding: 0.35em 0.7em;
+  border-radius: 5px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: hsl(var(--hue), 70%, 55%);
+}
+.project-row-actions button.secondary {
+  background: rgba(255, 255, 255, 0.14);
+}
+.project-row-actions button:hover {
+  filter: brightness(1.1);
+}
