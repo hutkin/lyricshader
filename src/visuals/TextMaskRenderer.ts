@@ -12,15 +12,25 @@ export interface FontPreset {
 // itself is a paid, licensed face with no free web version -- "Playbill" here is
 // Sancreek, the closest free lookalike (same wood-type circus-poster feel).
 export const TEXT_MASK_FONTS: FontPreset[] = [
-  { name: "Helvetica", family: '"Helvetica Neue", Helvetica, Arial, sans-serif', weight: 800 },
+  // Techno / sci-fi
+  { name: "Audiowide", family: '"Audiowide", sans-serif', weight: 400 },
+  { name: "Rajdhani", family: '"Rajdhani", sans-serif', weight: 700 },
+  { name: "Syncopate", family: '"Syncopate", sans-serif', weight: 700 },
+  { name: "Chakra Petch", family: '"Chakra Petch", sans-serif', weight: 700 },
+  { name: "Russo One", family: '"Russo One", sans-serif', weight: 400 },
+  { name: "Black Ops", family: '"Black Ops One", sans-serif', weight: 400 },
+  { name: "Share Tech", family: '"Share Tech Mono", monospace', weight: 400 },
+  // Impact / display
   { name: "Bebas Neue", family: '"Bebas Neue", Impact, sans-serif', weight: 400 },
   { name: "Anton", family: "Anton, Impact, sans-serif", weight: 400 },
-  { name: "Playbill", family: 'Sancreek, "Playbill", serif', weight: 400 },
+  { name: "Oswald", family: 'Oswald, "Arial Narrow", sans-serif', weight: 700 },
   { name: "Bungee", family: "Bungee, sans-serif", weight: 400 },
+  { name: "Helvetica", family: '"Helvetica Neue", Helvetica, Arial, sans-serif', weight: 800 },
+  // Editorial / serif
   { name: "Bodoni", family: '"Bodoni Moda", Didot, "Times New Roman", serif', weight: 700 },
   { name: "Playfair", family: '"Playfair Display", Georgia, serif', weight: 900 },
   { name: "Cormorant", family: '"Cormorant Garamond", Garamond, serif', weight: 700 },
-  { name: "Oswald", family: 'Oswald, "Arial Narrow", sans-serif', weight: 700 },
+  { name: "Playbill", family: 'Sancreek, "Playbill", serif', weight: 400 },
   { name: "mono", family: 'ui-monospace, "SF Mono", Menlo, monospace', weight: 700 },
 ];
 

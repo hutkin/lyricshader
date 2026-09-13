@@ -12,13 +12,9 @@ function pickMimeType(): string {
   return RECORDABLE_MIME_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
 }
 
-const REPLAY_PARAMS: AutomationParam[] = ["scene", "hue", "intensity", "speed", "lyricStyle", "font", "typoScene"];
+const REPLAY_PARAMS: AutomationParam[] = ["scene", "hue", "intensity", "speed", "lyricStyle", "font", "typoScene", "strobe"];
 
-// downloadDecisions() only, not the screen-recording replay above (REPLAY_PARAMS) --
-// that still needs every param to reproduce a take faithfully. This is scoped down to
-// "shader" (scene) + "typography" (lyricStyle/font/typoScene) on request: hue/
-// intensity/speed are live knob-turns, not decisions about which content was showing.
-const DECISIONS_EXPORT_PARAMS: AutomationParam[] = ["scene", "lyricStyle", "font", "typoScene"];
+const DECISIONS_EXPORT_PARAMS: AutomationParam[] = ["scene", "hue", "lyricStyle", "font", "typoScene", "strobe"];
 
 /**
  * The "export" jukebox chip: plays the whole song once, start to finish, unattended --
@@ -46,11 +42,25 @@ export class Exporter {
   private automation: AutomationTrack;
 
   private displayStream: MediaStream | null = null;
+  private enteredFullscreen = false;
   private cropTeardown: (() => void) | null = null;
+  private compositorTeardown: (() => void) | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private replayRaf: number | null = null;
   private lastApplied = new Map<AutomationParam, number | string>();
+  // True only after an explicit importDecisions() or snapshotCurrentAsDecisions() call.
+  // startDirect() auto-snapshots if this is false so you always get what's on screen.
+  private decisionsLocked = false;
+
+  // Text canvas -- same logic as Recorder's, fed by main.ts via updateTextLayer().
+  private textCanvas: HTMLCanvasElement = document.createElement("canvas");
+  private textCtx: CanvasRenderingContext2D = (() => {
+    const ctx = this.textCanvas.getContext("2d");
+    if (!ctx) throw new Error("2D context unavailable for export text layer");
+    return ctx;
+  })();
+  private _lastTextArgs: [string | null, string, number] | null = null;
 
   constructor(
     audio: AudioEngine,
@@ -84,9 +94,17 @@ export class Exporter {
       throw err;
     }
 
-    // Same chrome-hiding rules as `R` (body.recording in styles.css) -- the export
-    // panel/jukebox/HUD/timeline would otherwise get baked into the captured video.
+    // Picker dismissal is a user interaction, so requestFullscreen works here.
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+      this.enteredFullscreen = true;
+      // One frame for the canvas to resize after fullscreen.
+      await new Promise<void>(r => requestAnimationFrame(() => r()));
+    }
+
+    // Hide UI chrome -- one frame for it to take effect before capture reads the frame.
     document.body.classList.add("recording");
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
 
     const crop = this.frameGuide.getCropFraction() ?? { x: 0, y: 0, w: 1, h: 1 };
     const width = this.frameGuide.modeName === "9:16" ? 1080 : 1920;
@@ -178,7 +196,147 @@ export class Exporter {
         else this.visual.selectTypographyScene(idx, true);
         break;
       }
+      case "strobe":
+        this.visual.setStrobe(value === 1, true);
+        break;
     }
+  }
+
+  /** Called by main.ts on every lyric line change -- keeps the text canvas current for
+   *  the direct (canvas-composite) export path. White text on black, Screen blend. */
+  updateTextLayer(text: string | null, fontFamily: string, fontWeight: number) {
+    this._lastTextArgs = [text, fontFamily, fontWeight];
+    const { textCtx: ctx, textCanvas: canvas } = this;
+    canvas.width = canvas.width || 1920; canvas.height = canvas.height || 1080;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!text) return;
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const maxWidth = canvas.width * 0.86;
+    let fontSize = Math.min(canvas.height * 0.22, 220);
+    const cssFont = (sz: number) => `${fontWeight} ${sz}px ${fontFamily}`;
+    ctx.font = cssFont(fontSize);
+    while (fontSize > 20 && ctx.measureText(text).width > maxWidth) {
+      fontSize -= 4;
+      ctx.font = cssFont(fontSize);
+    }
+
+    const hue = this.visual.hue;
+    const style = this.lyricOverlay.styleName;
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    // Replicate the CSS text-shadow glow for the active lyric style.
+    // Draw the glow pass first (large blur, semi-transparent), then crisp text on top.
+    const glowParams: { blur: number; color: string }[] = (() => {
+      switch (style) {
+        case "clean":    return [{ blur: 60, color: `hsla(${hue},90%,55%,0.5)` },
+                                 { blur: 20, color: `hsla(${hue},90%,65%,0.9)` }];
+        case "kinetic":  return [{ blur: 30, color: `hsla(${hue},95%,60%,0.85)` }];
+        case "chaos":    return [{ blur: 25, color: `hsla(${hue},100%,60%,0.8)` }];
+        case "warp":     return [{ blur: 24, color: `hsla(${hue},90%,65%,0.85)` }];
+        case "shred":    return [{ blur: 14, color: `hsla(${hue},100%,60%,0.9)` }];
+        default:         return [{ blur: 20, color: `hsla(${hue},90%,65%,0.8)` }];
+      }
+    })();
+
+    for (const { blur, color } of glowParams) {
+      ctx.shadowBlur = blur;
+      ctx.shadowColor = color;
+      ctx.fillStyle = "#fff";
+      ctx.fillText(text, cx, cy);
+    }
+    // Crisp white text on top, no shadow
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(text, cx, cy);
+  }
+
+  /** Direct canvas-composite export: no getDisplayMedia, no screen-share picker.
+   *  Reads the GL canvas directly (preserveDrawingBuffer: true) and composites the
+   *  text layer over it via Screen blend at 1920×1080. Best quality when already
+   *  fullscreen (source is at screen resolution); still works at any window size. */
+  async startDirect() {
+    if (this.exporting) return;
+    if (this.audio.duration <= 0) { this.onStatusChange?.("load a song first"); return; }
+    // Snapshot current look if no explicit decisions loaded — guarantees the export
+    // always matches exactly what's on screen without font/scene drift from session history.
+    if (!this.decisionsLocked) this.snapshotCurrentAsDecisions();
+
+    // Fullscreen for max source resolution -- picker dismissal isn't needed here,
+    // so we call requestFullscreen directly within the button click (user gesture).
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+      this.enteredFullscreen = true;
+      await new Promise<void>(r => requestAnimationFrame(() => r()));
+    }
+
+    document.body.classList.add("recording");
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+
+    // Apply initial automation state before recording starts so the first frame is correct.
+    this.lastApplied.clear();
+    for (const param of REPLAY_PARAMS) {
+      const value = this.automation.valueAt(param, 0);
+      if (value !== undefined) { this.applyKeyframe(param, value); this.lastApplied.set(param, value); }
+    }
+    // Two frames for the scene transition / font to land before capture starts.
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+
+    const W = 1920, H = 1080;
+    this.textCanvas.width = W; this.textCanvas.height = H;
+    if (this._lastTextArgs) this.updateTextLayer(...this._lastTextArgs);
+
+    // Render the GL canvas at exactly 1920×1080 so there's no upscaling blur.
+    // Restored in stop() via resize().
+    this.visual.setExportSize(W, H);
+    // Two frames for the new size to render through before capture starts.
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+    await new Promise<void>(r => requestAnimationFrame(() => r()));
+
+    const compositor = document.createElement("canvas");
+    compositor.width = W; compositor.height = H;
+    const ctx = compositor.getContext("2d")!;
+    const glCanvas = this.visual.domElement;
+
+    let alive = true;
+    const compositorTick = () => {
+      if (!alive) return;
+      ctx.drawImage(glCanvas, 0, 0, W, H);
+      ctx.globalCompositeOperation = "screen";
+      ctx.drawImage(this.textCanvas, 0, 0, W, H);
+      ctx.globalCompositeOperation = "source-over";
+      requestAnimationFrame(compositorTick);
+    };
+    requestAnimationFrame(compositorTick);
+    this.compositorTeardown = () => { alive = false; };
+
+    const audioStream = this.audio.captureAudioStream();
+    const compositorStream = compositor.captureStream(30);
+    this.chunks = [];
+
+    // High intermediate bitrate so the WebM going into ffmpeg is lossless-ish.
+    // The final H.264 at CRF 16 then has real quality to work with.
+    const recorder = new MediaRecorder(
+      new MediaStream([compositorStream.getVideoTracks()[0], ...audioStream.getAudioTracks()]),
+      { mimeType: pickMimeType(), videoBitsPerSecond: 40_000_000 },
+    );
+    recorder.ondataavailable = (e) => { if (e.data.size > 0) this.chunks.push(e.data); };
+    recorder.onstop = () => void this.finish();
+    recorder.start(1000);
+    this.mediaRecorder = recorder;
+    this.exporting = true;
+
+    this.audio.audioEl.addEventListener("ended", this.handleEnded, { once: true });
+    this.audio.seekTo(0);
+    await this.audio.play();
+    this.onStatusChange?.("rendering direct — playing song once, no screen share needed…");
+    this.replayTick();
   }
 
   stop() {
@@ -186,12 +344,18 @@ export class Exporter {
     this.audio.audioEl.removeEventListener("ended", this.handleEnded);
     this.mediaRecorder?.stop();
     this.displayStream?.getTracks().forEach((t) => t.stop());
-    this.cropTeardown?.();
-    this.cropTeardown = null;
+    this.displayStream = null;
+    this.cropTeardown?.(); this.cropTeardown = null;
+    this.compositorTeardown?.(); this.compositorTeardown = null;
+    this.visual.resize(); // restore GL canvas to window dimensions
     if (this.replayRaf !== null) cancelAnimationFrame(this.replayRaf);
     this.replayRaf = null;
     this.exporting = false;
     document.body.classList.remove("recording");
+    if (this.enteredFullscreen) {
+      document.exitFullscreen().catch(() => {});
+      this.enteredFullscreen = false;
+    }
     this.audio.pause();
   }
 
@@ -214,6 +378,48 @@ export class Exporter {
     } catch (err) {
       this.onStatusChange?.(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** Snapshot the app's current settings as a single t=0 keyframe for every param,
+   *  replacing any accumulated session history. Use before "render direct" when you want
+   *  the export to hold the current look throughout the whole song, with no changes. */
+  snapshotCurrentAsDecisions() {
+    const font = this.textMask.currentFont;
+    const keyframes: Keyframe[] = [
+      { time: 0, param: "scene",      value: this.visual.currentSceneIndex },
+      { time: 0, param: "hue",        value: this.visual.hue },
+      { time: 0, param: "intensity",  value: this.visual.intensity },
+      { time: 0, param: "speed",      value: this.visual.speed },
+      { time: 0, param: "lyricStyle", value: LYRIC_STYLES.indexOf(this.lyricOverlay.styleName) },
+      { time: 0, param: "font",       value: font.name },
+      { time: 0, param: "typoScene",  value: this.visual.currentTypographyIndex },
+      { time: 0, param: "strobe",     value: this.visual.strobe ? 1 : 0 },
+    ];
+    this.automation.load(keyframes);
+    this.decisionsLocked = true;
+    return keyframes.length;
+  }
+
+  /** Replaces the live automation timeline with keyframes from a previously exported
+   *  decisions JSON. Scene/typoScene are resolved by name (the JSON includes `sceneName`)
+   *  so indices are correct even if the scene list order differs from when the file was made. */
+  importDecisions(raw: { keyframes: { time: number; param: string; value: number | string; sceneName?: string }[] }) {
+    const VALID = new Set<string>(REPLAY_PARAMS);
+    const keyframes: Keyframe[] = [];
+    for (const k of raw.keyframes) {
+      if (!VALID.has(k.param)) continue;
+      let value: number | string = k.value;
+      if (k.param === "scene" && k.sceneName) {
+        const idx = this.visual.sceneNames.indexOf(k.sceneName);
+        if (idx >= 0) value = idx;
+      } else if (k.param === "typoScene" && k.sceneName) {
+        value = k.sceneName === "background (default)" ? -1 : (this.visual.typographySceneNames.indexOf(k.sceneName) ?? k.value);
+      }
+      keyframes.push({ time: k.time, param: k.param as AutomationParam, value });
+    }
+    this.automation.load(keyframes);
+    this.decisionsLocked = true;
+    return keyframes.length;
   }
 
   /** Downloads the automation timeline itself as JSON -- every scene/hue/intensity/

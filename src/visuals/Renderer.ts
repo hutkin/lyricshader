@@ -76,6 +76,8 @@ export class VisualEngine {
   blackout = false;
   strobe = false;
   frozen = false;
+  strobeAmp = 0.5;
+  audioReactive = true;
 
   // Fire on every real control change (not on a silent restore/replay -- see the
   // `silent` param on each setter below) -- main.ts wires these to AutomationTrack.record
@@ -86,6 +88,7 @@ export class VisualEngine {
   onIntensityChange: ((v: number) => void) | null = null;
   onSpeedChange: ((v: number) => void) | null = null;
   onTypographyChange: ((index: number) => void) | null = null;
+  onStrobeChange: ((v: boolean) => void) | null = null;
 
   // A shader that's too expensive for the GPU at the current render resolution (a real
   // risk with a Shadertoy import running full-screen instead of Shadertoy's own small
@@ -100,6 +103,9 @@ export class VisualEngine {
   private lastFrameTime = performance.now();
   private lyricPulse = 0;
   private readonly lyricPulseDecay = 0.4; // seconds to fall back to ~0
+  private cameraY = 0;
+  private cameraVelocity = 0;
+  private cameraVelocitySmoothed = 0;
 
   // The hue set `[`/`]` steps through (see stepHue) -- the default 12-swatch wheel until
   // an image's colors get extracted (ShaderPrompt.setPalette), at which point that becomes
@@ -107,12 +113,19 @@ export class VisualEngine {
   private palette: number[] = DEFAULT_HUE_SWATCHES;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    // preserveDrawingBuffer: canvas.captureStream() and drawImage() reads from the GL
+    // canvas need the buffer to survive past the render call -- the default false lets the
+    // driver clear it immediately after compositing, which produces black frames in the
+    // composite recorder.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
     // Raymarched shaders cost scales directly with pixel count, so retina's 2x-3x
     // pixel density is the single biggest performance tax here. Default to native
     // 1x (sharp on non-retina, softened but far cheaper on retina) and let '-'/'='
     // adjust it live if a given machine can afford more or needs less.
-    this.renderer.setPixelRatio(1);
+    // M4 Max (40 GPU cores, Metal 3): start at 1.5x — noticeably sharper on retina
+    // at a cost it handles easily. Press '=' to push to 2.0x (full retina) for
+    // simpler shaders, '-' to drop back if a heavy raymarched scene needs headroom.
+    this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio));
 
     // Every scene -- built-in or runtime-added -- is stored as a bare body here and
     // gets customSceneHeaderGLSL prepended at material-creation time; see addCustomScene.
@@ -159,8 +172,10 @@ export class VisualEngine {
         uUseTypoShader: { value: 0 },
         uBlackout: { value: 0 },
         uStrobeOn: { value: 0 },
+        uStrobeAmp: { value: 0.5 },
+        uStrobeBass: { value: 0 },
         uTime: { value: 0 },
-        uPalette: { value: Array.from({ length: 10 }, () => new THREE.Vector3(0, 0, 0)) },
+        uPalette: { value: Array.from({ length: 200 }, () => new THREE.Vector3(0, 0, 0)) },
         uUsePalette: { value: 0 },
       },
     });
@@ -197,6 +212,7 @@ export class VisualEngine {
         uIntensity: { value: this.sceneMaterials?.[0]?.uniforms.uIntensity.value ?? 1 },
         uSpeed: { value: this.sceneMaterials?.[0]?.uniforms.uSpeed.value ?? 1 },
         uHue: { value: this.sceneMaterials?.[0]?.uniforms.uHue.value ?? 280 },
+        uCameraY: { value: this.cameraY ?? 0 },
       },
     });
   }
@@ -378,8 +394,12 @@ export class VisualEngine {
     return this.renderer.getPixelRatio();
   }
 
+  get domElement(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
   setRenderScale(v: number) {
-    this.renderer.setPixelRatio(clamp(v, 0.35, 2));
+    this.renderer.setPixelRatio(clamp(v, 0.35, 3));
     this.resize();
   }
 
@@ -395,6 +415,18 @@ export class VisualEngine {
     this.rtA.setSize(w * dpr, h * dpr);
     this.rtB.setSize(w * dpr, h * dpr);
     this.typoRT.setSize(w * dpr, h * dpr);
+    this.sceneMaterials.forEach((m) => m.uniforms.uResolution.value.set(w, h));
+    this.typoMaterials.forEach((m) => m.uniforms.uResolution.value.set(w, h));
+  }
+
+  /** Force the GL canvas to an exact pixel size for export, ignoring the window.
+   *  Call resize() to restore to the window dimensions afterwards. */
+  setExportSize(w: number, h: number) {
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h);
+    this.rtA.setSize(w, h);
+    this.rtB.setSize(w, h);
+    this.typoRT.setSize(w, h);
     this.sceneMaterials.forEach((m) => m.uniforms.uResolution.value.set(w, h));
     this.typoMaterials.forEach((m) => m.uniforms.uResolution.value.set(w, h));
   }
@@ -416,6 +448,11 @@ export class VisualEngine {
   /** Index of the currently showing scene (for Project Slots snapshots). */
   get currentSceneIndex(): number {
     return this.currentIndex;
+  }
+
+  /** J held = +v (ascend), K held = -v (descend toward moon), release = 0. */
+  setCameraVelocity(v: number) {
+    this.cameraVelocity = v;
   }
 
   setIntensity(v: number, silent = false) {
@@ -496,7 +533,7 @@ export class VisualEngine {
    *  uniform. */
   setImagePalette(colors: { r: number; g: number; b: number }[]) {
     if (colors.length === 0) return;
-    const filled = Array.from({ length: 10 }, (_, i) => colors[i % colors.length]);
+    const filled = Array.from({ length: 200 }, (_, i) => colors[i % colors.length]);
     this.compositeMaterial.uniforms.uPalette.value = filled.map((c) => new THREE.Vector3(c.r, c.g, c.b));
     this.compositeMaterial.uniforms.uUsePalette.value = 1;
   }
@@ -518,11 +555,36 @@ export class VisualEngine {
     this.compositeMaterial.uniforms.uTextMaskOn.value = texture ? 1 : 0;
   }
 
+  toggleAudioReactive() {
+    this.audioReactive = !this.audioReactive;
+  }
+
+  /** One-shot strobe flash: fires a single pulse then turns itself off.
+   *  No-ops if the continuous strobe is already on (it's already flashing). */
+  strobeFlash() {
+    if (this.strobe) return;
+    this.strobe = true;
+    setTimeout(() => { this.strobe = false; }, 120); // one period at 9Hz ≈ 111ms
+  }
+
+  setStrobeAmp(v: number) {
+    this.strobeAmp = Math.min(1, Math.max(0, v));
+    this.compositeMaterial.uniforms.uStrobeAmp.value = this.strobeAmp;
+  }
+
+  adjustStrobeAmp(delta: number) {
+    this.setStrobeAmp(this.strobeAmp + delta);
+  }
+
   toggleBlackout() {
     this.blackout = !this.blackout;
   }
+  setStrobe(v: boolean, silent = false) {
+    this.strobe = v;
+    if (!silent) this.onStrobeChange?.(v);
+  }
   toggleStrobe() {
-    this.strobe = !this.strobe;
+    this.setStrobe(!this.strobe);
   }
   toggleFreeze() {
     this.frozen = !this.frozen;
@@ -557,13 +619,18 @@ export class VisualEngine {
     // better trade than "the scene silently breaks after enough uptime."
     if (!this.frozen) this.elapsed = (this.elapsed + dt) % 3600;
     this.lyricPulse = Math.max(0, this.lyricPulse - dt / this.lyricPulseDecay);
+    // Ease velocity toward target — gradual ramp-up on press, gradual drift-off on release
+    this.cameraVelocitySmoothed += (this.cameraVelocity - this.cameraVelocitySmoothed) * Math.min(1, dt * 2.5);
+    this.cameraY += this.cameraVelocitySmoothed * dt * 25;
 
+    const activeBands = this.audioReactive ? bands : { bass: 0, mid: 0, treble: 0 };
     const applyBands = (m: THREE.ShaderMaterial) => {
-      m.uniforms.uBass.value = bands.bass;
-      m.uniforms.uMid.value = bands.mid;
-      m.uniforms.uTreble.value = bands.treble;
+      m.uniforms.uBass.value = activeBands.bass;
+      m.uniforms.uMid.value = activeBands.mid;
+      m.uniforms.uTreble.value = activeBands.treble;
       m.uniforms.uLyricPulse.value = this.lyricPulse;
       m.uniforms.uTime.value = this.elapsed;
+      m.uniforms.uCameraY.value = this.cameraY;
     };
     applyBands(this.sceneMaterials[this.currentIndex]);
     if (this.nextIndex !== null) applyBands(this.sceneMaterials[this.nextIndex]);
@@ -607,6 +674,7 @@ export class VisualEngine {
     this.compositeMaterial.uniforms.uMix.value = mixVal;
     this.compositeMaterial.uniforms.uBlackout.value = this.blackout ? 1 : 0;
     this.compositeMaterial.uniforms.uStrobeOn.value = this.strobe ? 1 : 0;
+    this.compositeMaterial.uniforms.uStrobeBass.value = activeBands.bass;
     this.compositeMaterial.uniforms.uTime.value = this.elapsed;
 
     this.renderer.setRenderTarget(null);

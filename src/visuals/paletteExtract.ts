@@ -14,6 +14,20 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   });
 }
 
+function hslToRgb(h: number, s: number, l: number): [r: number, g: number, b: number] {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60)       { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else              { r = c; b = x; }
+  return [r + m, g + m, b + m];
+}
+
 function rgbToHsl(r: number, g: number, b: number): [h: number, s: number, l: number] {
   const rn = r / 255;
   const gn = g / 255;
@@ -47,7 +61,7 @@ export interface ExtractedColor {
  *  to do that; see VisualEngine.setImagePalette. */
 export async function extractPalette(file: File, count = 6): Promise<ExtractedColor[]> {
   const img = await loadImage(file);
-  const size = 64;
+  const size = 128;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -56,17 +70,18 @@ export async function extractPalette(file: File, count = 6): Promise<ExtractedCo
   ctx.drawImage(img, 0, 0, size, size);
   const { data } = ctx.getImageData(0, 0, size, size);
 
-  const buckets = new Map<number, { count: number; hueTotal: number; weight: number; rTotal: number; gTotal: number; bTotal: number }>();
+  const buckets = new Map<number, { count: number; hueTotal: number; sTotal: number; lTotal: number; rTotal: number; gTotal: number; bTotal: number }>();
   for (let i = 0; i < data.length; i += 4) {
     const alpha = data[i + 3];
     if (alpha < 128) continue;
     const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
     if (s < 0.15 || l < 0.08 || l > 0.92) continue; // skip near-gray/near-black/near-white
-    const key = Math.round(h / 10) * 10; // 10deg buckets
-    const b = buckets.get(key) ?? { count: 0, hueTotal: 0, weight: 0, rTotal: 0, gTotal: 0, bTotal: 0 };
+    const key = Math.round(h / 2) * 2; // 2deg buckets — finer resolution for up to 200 colors
+    const b = buckets.get(key) ?? { count: 0, hueTotal: 0, sTotal: 0, lTotal: 0, rTotal: 0, gTotal: 0, bTotal: 0 };
     b.count += 1;
     b.hueTotal += h;
-    b.weight += s;
+    b.sTotal += s;
+    b.lTotal += l;
     b.rTotal += data[i];
     b.gTotal += data[i + 1];
     b.bTotal += data[i + 2];
@@ -74,12 +89,29 @@ export async function extractPalette(file: File, count = 6): Promise<ExtractedCo
   }
 
   return [...buckets.values()]
-    .sort((a, b) => b.count * b.weight - a.count * a.weight)
+    .sort((a, b) => {
+      // Sort by vibrancy: saturation² × brightness bonus, with pixel count as a mild tiebreaker
+      // so large dull areas (grey rocks, muddy sky) don't bury small vivid accent colors.
+      const vibrancy = (bkt: typeof a) => {
+        const avgS = bkt.sTotal / bkt.count;
+        const avgL = bkt.lTotal / bkt.count;
+        // Peak around L=0.55 — rich and bright, not dark or washed-out
+        const brightBonus = Math.max(0, 1 - Math.abs(avgL - 0.55) * 2);
+        return avgS * avgS * (0.6 + 0.4 * brightBonus) * Math.log1p(bkt.count);
+      };
+      return vibrancy(b) - vibrancy(a);
+    })
     .slice(0, count)
-    .map((b) => ({
-      hue: Math.round(b.hueTotal / b.count),
-      r: b.rTotal / b.count / 255,
-      g: b.gTotal / b.count / 255,
-      b: b.bTotal / b.count / 255,
-    }));
+    .map((b) => {
+      const hue = Math.round(b.hueTotal / b.count);
+      // Vivify: keep the image's hue but push saturation and lightness to shader-level
+      // vibrancy so the palette constraint doesn't mute the scenes. The image's own
+      // S/L values are typically dull (real-world photo vs. a raymarched neon field) --
+      // using them directly makes every scene look like a faded photograph.
+      const avgL = b.lTotal / b.count;
+      const targetS = 0.88;
+      const targetL = Math.min(0.62, Math.max(0.42, avgL * 0.5 + 0.3)); // bias toward vivid mid-range
+      const [r, g, bv] = hslToRgb(hue, targetS, targetL);
+      return { hue, r, g, b: bv };
+    });
 }

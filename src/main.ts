@@ -7,6 +7,7 @@ import { SyncTool } from "./lyrics/SyncTool";
 import { JukeboxBar } from "./jukebox/JukeboxBar";
 import { ProjectSlots, type CurrentState } from "./projects/ProjectSlots";
 import { getAllShaders } from "./projects/db";
+import { MOON_FLIGHT_SHADER_BODY, MOON_FLIGHT_SHADER_NAME } from "./visuals/scenes/moonFlight";
 import { FrameGuide } from "./ui/FrameGuide";
 import { ShaderPrompt } from "./visuals/ShaderPrompt";
 import { TypographyPanel } from "./lyrics/TypographyPanel";
@@ -39,7 +40,7 @@ const jukebox = new JukeboxBar(lyrics);
 const projectSlots = new ProjectSlots();
 const frameGuide = new FrameGuide();
 const textMask = new TextMaskRenderer();
-const recorder = new Recorder(audio, frameGuide);
+const recorder = new Recorder(audio, frameGuide, canvas);
 const timeline = new Timeline(audio, lyrics);
 lyrics.onLoad = () => timeline.refresh();
 const shaderPrompt = new ShaderPrompt(visual);
@@ -68,10 +69,11 @@ visual.onSpeedChange = (v) => {
   vjPanel.refresh();
 };
 visual.onTypographyChange = (v) => automation.record("typoScene", v);
+visual.onStrobeChange = (v) => automation.record("strobe", v ? 1 : 0);
 textMask.onFontChange = (font) => automation.record("font", font.name);
 
 const exporter = new Exporter(audio, visual, lyricOverlay, textMask, frameGuide, automation);
-new ExportPanel(exporter, () => currentSong?.name ?? "untitled");
+new ExportPanel(exporter, recorder, () => currentSong?.name ?? "untitled");
 const vjPanel = new VJPanel(visual, lyricOverlay);
 
 // "shader" lyric style: the DOM overlay renders nothing for it (see LyricOverlay),
@@ -97,7 +99,10 @@ lyricOverlay.onStyleChange = () => {
 lyrics.onLineChange = (line) => {
   lyricOverlay.showLine(line);
   syncTextMask();
-  if (line) visual.triggerLyricPulse(); // not on the gap between lines, just on a new one landing
+  if (line) visual.triggerLyricPulse();
+  const f = textMask.currentFont;
+  recorder.updateTextLayer(line?.text ?? null, f.family, f.weight);
+  exporter.updateTextLayer(line?.text ?? null, f.family, f.weight);
 };
 syncTool.onDone = (lines) => {
   lyrics.load(lines);
@@ -291,6 +296,15 @@ void (async () => {
     } catch {
       // A saved shader that no longer compiles (e.g. after an engine change) --
       // skip it rather than break startup for everything else.
+    }
+  }
+  // Moon Flight is always available; appended after user shaders so existing scene
+  // indices are never shifted.
+  if (!shaders.some((s) => s.name === MOON_FLIGHT_SHADER_NAME && s.kind === "background")) {
+    try {
+      visual.restoreCustomScene(MOON_FLIGHT_SHADER_NAME, MOON_FLIGHT_SHADER_BODY, null);
+    } catch {
+      // skip if shader fails to compile (shouldn't happen)
     }
   }
   await projectSlots.restoreAutosaveIfAny();

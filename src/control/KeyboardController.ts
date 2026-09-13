@@ -54,6 +54,18 @@ export class KeyboardController {
     this.recorder = recorder;
     this.handlers = handlers;
     window.addEventListener("keydown", (e) => this.onKeyDown(e));
+    window.addEventListener("keyup", (e) => this.onKeyUp(e));
+  }
+
+  private onKeyUp(e: KeyboardEvent) {
+    switch (e.key) {
+      case "j":
+      case "J":
+      case "k":
+      case "K":
+        this.visual.setCameraVelocity(0);
+        break;
+    }
   }
 
   private onKeyDown(e: KeyboardEvent) {
@@ -140,9 +152,13 @@ export class KeyboardController {
         this.visual.stepHue(1);
         break;
       case ",":
+      case "z":
+      case "Z":
         this.visual.adjustSpeed(-0.15);
         break;
       case ".":
+      case "x":
+      case "X":
         this.visual.adjustSpeed(0.15);
         break;
       case "-":
@@ -161,12 +177,16 @@ export class KeyboardController {
       case "F":
         this.visual.toggleFreeze();
         break;
-      case "x":
-      case "X":
+      case "q":
+      case "Q":
         this.visual.toggleStrobe();
         break;
       case "t":
       case "T":
+        this.visual.toggleAudioReactive();
+        break;
+      case "g":
+      case "G":
         this.audio.tapTempo();
         break;
       case "y":
@@ -184,7 +204,11 @@ export class KeyboardController {
         break;
       case "r":
       case "R":
-        this.recorder.toggle();
+        if (e.shiftKey) {
+          this.recorder.toggle();
+        } else {
+          this.visual.strobeFlash();
+        }
         break;
       case "o":
       case "O":
@@ -193,6 +217,16 @@ export class KeyboardController {
       case "l":
       case "L":
         this.handlers.onOpenLyricsPicker();
+        break;
+      case "j":
+      case "J":
+        if (!e.repeat) this.visual.setCameraVelocity(1); // fly up
+        e.preventDefault();
+        break;
+      case "k":
+      case "K":
+        if (!e.repeat) this.visual.setCameraVelocity(-1); // fly down toward moon
+        e.preventDefault();
         break;
       case "p":
       case "P":

@@ -51,6 +51,8 @@ helper functions, so do NOT redeclare any of them:
   uniform float uIntensity;  // 0..2.5 overall reactivity, keyboard-controlled
   uniform float uSpeed;      // 0..4, already folded into uTime -- don't multiply uTime by it again
   uniform float uHue;        // 0..360 base hue, keyboard-controlled
+  uniform float uCameraY;    // vertical camera position, driven by held J (ascend, +) / K (descend, -)
+                             // use this to move the camera up/down -- do NOT redeclare it
   varying vec2  vUv;         // 0..1 screen UV
   float noise3(vec3 p);      // value noise, roughly -1..1
   float fbm(vec3 p);         // 4-octave fractal brownian motion of noise3, roughly -1..1
@@ -95,11 +97,11 @@ app.post("/api/shader", async (req, res) => {
       },
       body: JSON.stringify({
         model: "claude-opus-5",
-        max_tokens: 8000,
+        max_tokens: 16000,
         // Thinking is on by default (adaptive) for this model and isn't billed
         // against a separate pool -- it eats straight into max_tokens. "medium"
         // effort keeps it from consuming the whole budget on a task this bounded,
-        // while 8000 total leaves real headroom for the code itself either way.
+        // while 16000 total leaves real headroom for the code itself either way.
         thinking: { type: "adaptive" },
         output_config: { effort: "medium" },
         system: SHADER_SYSTEM_PROMPT,

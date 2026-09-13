@@ -26,6 +26,10 @@ export class VJPanel {
   private blackoutBtn = document.getElementById("vj-panel-blackout-btn") as HTMLButtonElement;
   private strobeBtn = document.getElementById("vj-panel-strobe-btn") as HTMLButtonElement;
   private freezeBtn = document.getElementById("vj-panel-freeze-btn") as HTMLButtonElement;
+  private audioReactiveBtn = document.getElementById("vj-panel-audio-reactive-btn") as HTMLButtonElement;
+  private strobeAmpVal = document.getElementById("vj-panel-strobe-amp-val") as HTMLElement;
+  private strobeAmpMinus = document.getElementById("vj-panel-strobe-amp-minus") as HTMLButtonElement;
+  private strobeAmpPlus = document.getElementById("vj-panel-strobe-amp-plus") as HTMLButtonElement;
 
   private visual: VisualEngine;
   private lyricOverlay: LyricOverlay;
@@ -49,6 +53,12 @@ export class VJPanel {
     });
     this.freezeBtn.addEventListener("click", () => {
       this.visual.toggleFreeze();
+      this.updateToggleButtons();
+    });
+    this.strobeAmpMinus.addEventListener("click", () => { this.visual.adjustStrobeAmp(-0.1); this.render(); });
+    this.strobeAmpPlus.addEventListener("click", () => { this.visual.adjustStrobeAmp(0.1); this.render(); });
+    this.audioReactiveBtn.addEventListener("click", () => {
+      this.visual.toggleAudioReactive();
       this.updateToggleButtons();
     });
   }
@@ -80,6 +90,7 @@ export class VJPanel {
     this.blackoutBtn.classList.toggle("active", this.visual.blackout);
     this.strobeBtn.classList.toggle("active", this.visual.strobe);
     this.freezeBtn.classList.toggle("active", this.visual.frozen);
+    this.audioReactiveBtn.classList.toggle("active", this.visual.audioReactive);
   }
 
   private render() {
@@ -88,6 +99,7 @@ export class VJPanel {
     this.renderHuePicker();
     this.intensityVal.textContent = this.visual.intensity.toFixed(2);
     this.speedVal.textContent = this.visual.speed.toFixed(2);
+    this.strobeAmpVal.textContent = this.visual.strobeAmp.toFixed(2);
     this.updateToggleButtons();
   }
 

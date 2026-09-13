@@ -25,6 +25,7 @@ export const commonUniformsGLSL = /* glsl */ `
   uniform float uIntensity; // 0..2, keyboard-controlled overall reactivity
   uniform float uSpeed;     // 0..3, keyboard-controlled time multiplier
   uniform float uHue;       // 0..360, keyboard-controlled base hue
+  uniform float uCameraY;   // vertical camera position, driven by J (ascend) / K (descend)
 `;
 
 /** Cheap value/simplex-ish noise + fbm, good enough for real-time organic fields. */

@@ -18,9 +18,11 @@ export const compositeFragmentShader = /* glsl */ `
                                 // generative look for the type, decoupled from the background
   uniform float uBlackout;     // 0 or 1
   uniform float uStrobeOn;     // 0 or 1
+  uniform float uStrobeAmp;    // 0..1 — 0=gentle dim, 1=full hard cut; also scales bass reactivity
+  uniform float uStrobeBass;   // smoothed bass energy passed in from AudioEngine
   uniform float uTime;
-  uniform vec3 uPalette[10];    // an extracted image's actual colors (always fully
-                                // populated -- fewer than 10 real ones just repeat to
+  uniform vec3 uPalette[200];    // an extracted image's actual colors (always fully
+                                // populated -- fewer than 50 real ones just repeat to
                                 // fill the array, so this never needs a separate count)
   uniform float uUsePalette;   // 0 or 1 -- only on once an image's palette is active
 
@@ -41,7 +43,7 @@ export const compositeFragmentShader = /* glsl */ `
   vec3 blendPaletteColor(vec3 c) {
     float totalWeight = 0.0;
     vec3 blended = vec3(0.0);
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 200; i++) {
       float d = distance(c, uPalette[i]);
       float w = 1.0 / pow(d + 0.06, 2.2);
       blended += uPalette[i] * w;
@@ -111,8 +113,12 @@ export const compositeFragmentShader = /* glsl */ `
     }
 
     if (uStrobeOn > 0.5) {
-      float flicker = step(0.5, fract(uTime * 9.0));
-      col *= flicker;
+      // Bass drives rate up at higher amp; at amp=0 it's a static 9Hz gentle dim,
+      // at amp=1 it hits up to 18Hz on heavy bass hits and cuts to full black.
+      float rate = 9.0 + uStrobeBass * uStrobeAmp * 9.0;
+      float flicker = step(0.5, fract(uTime * rate));
+      float darkFloor = mix(0.45, 0.0, uStrobeAmp);
+      col = mix(col * darkFloor, col, flicker);
     }
 
     col = mix(col, vec3(0.0), uBlackout);

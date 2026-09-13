@@ -91,7 +91,7 @@ export class ShaderPrompt {
     this.lastImageFile = file;
     this.statusEl.textContent = "extracting colors…";
     try {
-      const count = Math.min(10, Math.max(2, parseInt(this.imageCountInput.value, 10) || 6));
+      const count = Math.min(200, Math.max(2, parseInt(this.imageCountInput.value, 10) || 6));
       this.imageColors = await extractPalette(file, count);
       this.statusEl.textContent = this.imageColors.length
         ? `${this.imageColors.length} colors extracted -- every scene is now constrained to just these`

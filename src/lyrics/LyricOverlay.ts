@@ -1,7 +1,7 @@
 import type { LyricLine } from "./LyricsEngine";
 import type { FontPreset } from "../visuals/TextMaskRenderer";
 
-export const LYRIC_STYLES = ["clean", "glitch", "kinetic", "cinema", "chaos", "shader"] as const;
+export const LYRIC_STYLES = ["clean", "glitch", "kinetic", "cinema", "chaos", "shader", "warp", "shred"] as const;
 export type LyricStyle = (typeof LYRIC_STYLES)[number];
 
 /** Renders the current lyric line into the DOM overlay div, re-triggering CSS

@@ -14,16 +14,18 @@ export const KEYMAP_TEXT = `
  1-9        switch scene            [ / ]     step hue (through the chosen palette --
                                               default 12-swatch wheel, or an extracted
                                               image's colors once you've picked one)
- shift 1-6  switch lyric style      , / .     speed down/up
+ shift 1-8  switch lyric style      z / x     speed down/up (also , / .)
  space      play/pause (freezes the  up/down   intensity +/-
             visual too, not just audio -- f still freezes independently mid-song)
  left/right seek -5s / +5s          shift+lr  seek -15s / +15s
- b          blackout toggle         x         strobe toggle
- f          freeze frame            t         tap tempo
+ b          blackout toggle         q         strobe toggle (continuous)
+ f          freeze frame            r         one-shot strobe flash
+ j (hold)   fly up (night sky)      k (hold)  fly down toward moon
+ t          audio reactive on/off   g         tap tempo
  enter      next lyric line (live)  backspace prev lyric line
  y          one-off tap-to-sync     - / =     render scale down/up
  s          song project slots      v         cycle 16:9 / 9:16 frame guide
- r          start/stop recording    h / \`     toggle this help
+ shift+r    start/stop recording    h / \`     toggle this help
  p          toggle vj panel (bottom-docked quick controls: scene, lyric style, color,
             intensity/speed, blackout/strobe/freeze -- same "vj panel" tab bottom-right)
  every generated/imported scene (background or "shader" style's text-fill) now has a

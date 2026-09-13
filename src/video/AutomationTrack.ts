@@ -1,4 +1,4 @@
-export type AutomationParam = "scene" | "hue" | "intensity" | "speed" | "lyricStyle" | "font" | "typoScene";
+export type AutomationParam = "scene" | "hue" | "intensity" | "speed" | "lyricStyle" | "font" | "typoScene" | "strobe";
 
 export interface Keyframe {
   time: number; // seconds -- audio.currentTime at the moment the change was made

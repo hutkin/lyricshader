@@ -12,11 +12,32 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Bodoni+Moda:wght@700&family=Playfair+Display:wght@900&family=Sancreek&family=Bungee&family=Cormorant+Garamond:wght@700&family=Oswald:wght@700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Bodoni+Moda:wght@700&family=Playfair+Display:wght@900&family=Sancreek&family=Bungee&family=Cormorant+Garamond:wght@700&family=Oswald:wght@700&family=Share+Tech+Mono&family=Audiowide&family=Rajdhani:wght@700&family=Syncopate:wght@700&family=Chakra+Petch:wght@700&family=Black+Ops+One&family=Russo+One&display=swap"
       rel="stylesheet"
     />
   </head>
   <body>
+    <!-- SVG filter bank for letterform-distortion lyric styles (warp/shred).
+         Zero size, invisible -- just makes the filter IDs available to CSS. -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+      <defs>
+        <!-- warp: organic fractal noise displaces letterforms in 2D — undulating, underwater -->
+        <filter id="lyric-filter-warp" color-interpolation-filters="sRGB" x="-20%" y="-20%" width="140%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.018 0.012" numOctaves="3" result="noise">
+            <animate attributeName="seed" values="0;300;600;900;0" dur="16s" repeatCount="indefinite"/>
+            <animate attributeName="baseFrequency" values="0.018 0.012;0.026 0.018;0.018 0.012" dur="6s" repeatCount="indefinite"/>
+          </feTurbulence>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="26" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+        <!-- shred: tight high-frequency turbulence in Y slices letters into jittering horizontal strips -->
+        <filter id="lyric-filter-shred" color-interpolation-filters="sRGB" x="-10%" y="-8%" width="120%" height="116%">
+          <feTurbulence type="turbulence" baseFrequency="0.055 0.38" numOctaves="1" result="noise">
+            <animate attributeName="seed" values="0;20;40;60;80;100;0" dur="0.7s" repeatCount="indefinite"/>
+          </feTurbulence>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="34" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+      </defs>
+    </svg>
     <div id="app">
       <canvas id="gl"></canvas>
 
@@ -80,7 +101,7 @@
         <div class="jukebox-lyrics-actions">
           <label class="hint" style="display: flex; align-items: center; gap: 0.4em">
             colors to extract:
-            <input id="hue-image-count" type="number" min="2" max="10" value="6" style="width: 3.5em" />
+            <input id="hue-image-count" type="number" min="2" max="200" value="6" style="width: 3.5em" />
           </label>
           <button id="hue-image-btn" type="button" class="secondary">extract from an image</button>
           <button id="hue-image-reset-btn" type="button" class="secondary" hidden>
@@ -196,7 +217,10 @@
           content played, for a proper render pass later.
         </p>
         <div class="jukebox-lyrics-actions">
-          <button id="export-decisions-btn" type="button">download decisions (.json)</button>
+          <button id="export-snapshot-btn" type="button">lock current settings (clear timeline)</button>
+          <button id="export-decisions-btn" type="button" class="secondary">download decisions (.json)</button>
+          <button id="export-import-btn" type="button" class="secondary">import decisions (.json) → load into timeline</button>
+          <input id="export-import-file" type="file" accept=".json" hidden />
         </div>
 
         <hr class="shader-divider" />
@@ -208,6 +232,11 @@
           above, kept here as a fallback:
         </p>
         <div class="jukebox-lyrics-actions">
+          <label class="hint" style="display:flex;align-items:center;gap:0.5em;margin-bottom:0.5em">
+            <input id="export-layers-checkbox" type="checkbox" />
+            record layers — downloads 3 files: <strong>merged</strong>, <strong>background</strong> (shader only, no text), <strong>text</strong> (white-on-black, Screen blend in your NLE)
+          </label>
+          <button id="export-direct-btn" type="button">render direct (no screen share)</button>
           <button id="export-start-btn" type="button" class="secondary">start screen recording</button>
           <button id="export-stop-btn" type="button" class="secondary" hidden>stop</button>
         </div>
@@ -269,8 +298,15 @@
           <span class="vj-panel-label">hard cuts</span>
           <div class="vj-panel-toggles">
             <button id="vj-panel-blackout-btn" type="button" class="picker-btn">blackout (b)</button>
-            <button id="vj-panel-strobe-btn" type="button" class="picker-btn">strobe (x)</button>
+            <button id="vj-panel-strobe-btn" type="button" class="picker-btn">strobe (q)</button>
             <button id="vj-panel-freeze-btn" type="button" class="picker-btn">freeze (f)</button>
+            <button id="vj-panel-audio-reactive-btn" type="button" class="picker-btn active">audio reactive (t)</button>
+          </div>
+          <div class="vj-panel-stepper" style="margin-top:0.5em">
+            <span class="vj-panel-label" style="font-size:0.75em;margin-bottom:0">strobe depth</span>
+            <button id="vj-panel-strobe-amp-minus" type="button" class="secondary">&minus;</button>
+            <span id="vj-panel-strobe-amp-val" class="vj-panel-stepper-val"></span>
+            <button id="vj-panel-strobe-amp-plus" type="button" class="secondary">+</button>
           </div>
         </div>
       </div>
